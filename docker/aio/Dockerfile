@@ -88,6 +88,15 @@ COPY apps/telegram-bridge/src /app/bridge/apps/telegram-bridge/src
 
 COPY docker/aio/rootfs/ /
 
+# Evolution 2.3.7's Baileys announces the linked session as online on almost
+# every credentials update, which stops the phone's push notifications. Patched
+# here, after every COPY so the scan for other copies covers the whole image.
+# Fails the build if the file is not exactly the one the patch was written for
+# (so a tag bump that changes Baileys stops here); see the script and OPS.md.
+# This image only: docker-compose*.yml run stock Evolution.
+COPY docker/aio/patch-baileys-presence.mjs /tmp/patch-baileys-presence.mjs
+RUN node /tmp/patch-baileys-presence.mjs && rm /tmp/patch-baileys-presence.mjs
+
 # Fails the build, not the first boot, if a copied binary cannot run here.
 RUN /opt/node22/bin/node --version \
  && redis-server --version \
