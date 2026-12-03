@@ -46,6 +46,7 @@ apps/web/
   shared/tool-optin.ts      OPT_IN_TOOLS, isOptInTool, toolGranted, keepOptInNames  (#shared)
   app/                      FRONTEND (Vue, shadcn-vue en components/ui/)
   server/
+    middleware/00-body-limit.ts tope de tamaño de todo body antes de leerlo (salta /mcp* y /api/media/*)
     middleware/session.ts   resuelve cookie (sale temprano en /mcp*)
     mcp/index.ts            handler MCP por defecto (auth)
     mcp/tools/<grupo>/*.ts  1 archivo = 1 tool, auto-descubierto
@@ -57,6 +58,7 @@ apps/web/
     types/                  d.ts para hooks del toolkit
 apps/telegram-bridge/src/   servicio Telegram
 docker/aio/                 imagen todo-en-uno (s6-overlay: postgres, redis, evolution, web, bridge)
+  patch-baileys-presence.mjs  parche en build del socket.js de Baileys (push del teléfono); ver OPS.md
 docker-compose.dev.yml      solo servicios para dev (Nuxt corre en host)
 docker-compose.yml          stack self-host completo
 docs/                       manual de operador (self-hosting, whatsapp, searching-whatsapp, telegram, postgres, imap, alerts, 2FA, railway, releases)
@@ -73,6 +75,7 @@ Líneas aprox. entre paréntesis. Símbolos principales exportados.
 | `app-db.ts` (367) | pool de la app + tipos de filas | `appDb`, `appDbUnavailable` (503), `getRow/insertRow/updateRow`, tipos `AppUser`, `AppInstance`, `AppMcpToken`, `OrgRole`… |
 | `errors.ts` | status HTTP de errores | `httpStatusOf` |
 | `parse-body.ts` | validación de body (zod) | `parseBody` |
+| `body-limit.ts` | tope de bytes por ruta, lee el body a la caché de h3 (413); /mcp se corta en `mcp/index.ts` tras auth | `readCappedBody`, `bodyLimitFor`, `MCP_BODY_LIMIT` |
 | `keyed-resource.ts` | caché genérica de handles por id (fingerprint, TTL 60s, LRU) | `keyedResource` |
 | `lookup-cache.ts` | caché stale-while-failing | `staleWhileFailing` |
 | `net-guard.ts` | bloquea hosts privados / backends propios (SSRF) | `assertPublicTarget`, `assertPublicUrl` |
@@ -261,6 +264,7 @@ Secretos en `instances` (`api_key, admin_key, dsn, evolution_db_url, telegram_db
 | **Cambiar adjuntos de WhatsApp** | Descarga/caps/caché/cooldown: solo `media-download.ts` (no hay otro sitio que llame a Evolution por media). Qué se lee y cómo se recorta: `message-payload.ts` (clasificación), `media-image.ts`, `media-pdf.ts`, `media-budget.ts` (constantes). Enlaces: `media-links.ts` (autorización) y `media-serve.ts`/`media-safety.ts` + `api/media/*` (público). Tool: `whatsapp/get-message-media.ts` (opt-in en `shared/tool-optin.ts`). Tocar PDF, caché o slots = re-medir memoria (CLAUDE.md › "WhatsApp attachments"). Cualquier ruta bajo `/api/media/` necesita handler propio; `redactPath` ya cubre el token. |
 | **Telegram** | web: `telegram*.ts`, `tools/telegram/*`, `InstanceTelegram.vue`; bridge: `apps/telegram-bridge/src/*`. |
 | **Estado/reconexión WhatsApp** | `instances.ts › getInstanceStatus/reconnectInstance`, `useConnectionState`, `useReconnect`, `InstanceWhatsapp.vue`, `SessionLostNotice.vue`. |
+| **Ruta que necesite un body grande** | `body-limit.ts › bodyLimitFor` (por defecto 64 KiB en todo lo que no sea /mcp). Bajo `/api/media/` el middleware no corre: un handler que lea body debe llamar `readCappedBody` y responder con aviso. |
 | **Docker / despliegue** | `docker-compose*.yml`, `apps/*/Dockerfile`, `docker/aio/`, `docs/self-hosting.md`, `docs/deploy-railway.md`. |
 | **Variables de entorno** | `.env.example`, `.env.selfhost.example`, `runtimeConfig` en `nuxt.config.ts`, `apps/telegram-bridge/src/config.ts`. |
 

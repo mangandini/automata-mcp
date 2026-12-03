@@ -19,6 +19,8 @@
 | M3 | `send-text-message`: enviar a grupos (`jid`) y citar | Mejora | Media | ⬜ |
 | N4 | `get-message-media` (descargar adjuntos) | Nuevo | Baja | 🟨 |
 | M4 | Rechazar argumentos desconocidos en **todos** los tools (global) | Mejora | Baja | ⬜ |
+| G1 | Notificaciones push del teléfono silenciadas (presencia de Baileys, imagen AIO) | Fix | Alta | 🟨 |
+| G2 | Límite de tamaño del body de las peticiones (upstream GHSA-wq3c-mpp4-h3p4) | Seguridad | Alta | 🟨 |
 | X1 | Conector único para varios números | — | — | ⛔ |
 
 ## Lotes de trabajo
@@ -33,6 +35,7 @@ Cada lote = **un** ciclo Superpowers (brainstorming → … → cierre, ver `CLA
 | **D · Envío** | M3 | `feat/d-send-groups` | Bounded + revisión estricta | Única escritura (envía a terceros); prueba real en grupo propio. |
 | **E · Adjuntos** | N4 | `feat/e-media` | Architectural | Requiere decidir opt-in por scope, tope de tamaño y privacidad. 🟨 implementado en `feat/e-media`, sin desplegar. |
 | **F · Rendimiento del panel** | P1 | `feat/f-dashboard-perf` | Bounded (medir primero) | No es MCP: tablas del dashboard. Separado de A para no mezclar riesgos. |
+| **G · Push del teléfono y límite de body** | G1 + G2 | `feat/g-muted-push` | Bounded | Dos arreglos de producción. 🟨 en local, sin desplegar. |
 
 **Orden:** A → B → C → D → E; F cuando se decida (independiente).
 
@@ -267,6 +270,20 @@ Los tres fallos silenciosos (acentos, número mal formado, argumentos ignorados)
 
 **Log.**
 - 2026-10-22 — decidido dejarlo fuera del lote B; documentado para no perderlo.
+
+## G · Push del teléfono silenciado y límite de body (G1, G2) — Alta · 🟨
+
+**G1.** Con el número vinculado el teléfono deja de recibir push: Baileys rc.9 anuncia la sesión como en línea en cada `creds.update`. Parche en build de la imagen AIO (`docker/aio/patch-baileys-presence.mjs`; ver `OPS.md`).
+
+**G2.** Los POST anónimos (p. ej. `/api/auth/login`) se cargaban en memoria sin límite. Port del PR #146 de upstream: 64 KiB por defecto, 1 MiB scope de token, 256 KiB webhooks, 2 MiB `/mcp` (tras auth); `/api/media/*` queda fuera del middleware.
+
+**Criterios de aceptación.**
+- [x] Local: body de 5 MB a `/api/auth/login` → antes 401 (se parseaba), ahora 413; `/mcp` de 3 MB con token → 413, sin token → 401; login y `tools/list` normales OK.
+- [x] Local: imagen AIO amd64 construida (emulada en arm64), arranca, Evolution con el `socket.js` parcheado y una conexión nueva devuelve QR (sin escanear).
+- [ ] Producción: el teléfono vuelve a recibir notificaciones con el número vinculado.
+
+**Log.**
+- 2026-12-03 — lote G implementado en `feat/g-muted-push`; sin desplegar. Comparado en la imagen con el Baileys real (sin red ni vinculación): el original envía `<presence />` sin tipo; el parcheado solo envía presencia con un nombre nuevo y, con `alwaysOnline` apagado, `type='unavailable'`. Sin comprobar: las stanzas en el cable de una sesión vinculada y el teléfono.
 
 ## X1 · Conector único para varios números — ⛔
 

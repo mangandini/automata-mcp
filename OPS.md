@@ -106,6 +106,21 @@ El tool opt-in `get-message-media` crea enlaces `{NUXT_PUBLIC_APP_URL}/api/media
 - **Límite de memoria del contenedor (Coolify):** mínimo **2 GiB** para la imagen AIO (web + Postgres + Redis + Evolution + bridge; en reposo ~350 MiB; **no medido bajo carga completa**) y 1 GiB para la web sola. Medido en la web, antes del límite de un worker, con dos PDF bomba a la vez: 790-830 MiB con caché fría (con 832 MiB aguantó en arm64, con 768 MiB el OOM mató todo el contenedor) y 860-940 MiB con la caché de medios llena. Desde entonces hay **un solo worker de PDF por proceso**, tope de 320 MB por worker y plazo de 10 s, y como mucho 4 respuestas del enlace de descarga en entrega a la vez (hasta 4 × el tope del enlace, 100 MB por defecto). **Medido de nuevo** en 1 GiB con dos PDF bomba, un PDF normal y una descarga de enlace de 25 MB a la vez, caché fría: pico de memoria anónima 528-577 MiB en arm64 (4 ejecuciones, una con la respuesta del enlace retenida sin leer hasta acabar los PDF; pico del cgroup 536-652 MiB) y 585 MiB en amd64 (1 ejecución, emulada; pico del cgroup 608 MiB); sobrevivió siempre, sin eventos OOM. Sin medir: caché de medios llena (se suma su tamaño) y cuatro descargas lentas a la vez (hasta 100 MB). Si el contenedor muere con `OOMKilled` tras abrir un adjunto, mirar primero el límite de memoria. La imagen AIO es solo `linux/amd64`.
 - Los enlaces viven en `app.media_links` (sin bytes). Borrar una conexión borra sus enlaces; revocar el token, desasignar a su dueño o sacar el chat del scope los inutiliza al instante (se autoriza en cada uso). **Rotar el secreto del token no** mata los enlaces ya emitidos: valen hasta que vencen.
 
+## Parche de presencia en la imagen AIO (notificaciones push del teléfono)
+
+- **Síntoma:** con el número vinculado, el teléfono deja de recibir notificaciones push de WhatsApp (vuelven al desvincular), aunque `alwaysOnline` esté apagado.
+- **Causa:** Baileys 7.0.0-rc.9 (el de Evolution 2.3.7), en `lib/Socket/socket.js`, envía `<presence>` sin `type` (= `available`) desde su listener `creds.update` en casi cualquier actualización de credenciales. WhatsApp ve la sesión en línea y retiene los push del teléfono.
+- **Dónde:** `docker/aio/patch-baileys-presence.mjs`, ejecutado en la etapa runtime de `docker/aio/Dockerfile`. Solo envía presencia cuando llega un nombre nuevo, y con `type` según `alwaysOnline` (apagado o sin valor → `unavailable`).
+- **Solo la imagen AIO** (la de producción). `docker-compose.yml`, `docker-compose.dev.yml` y Railway multi-servicio usan Evolution original, sin parche.
+- **El build falla a propósito** si el `socket.js` original no tiene el sha256 esperado, si un reemplazo no coincide exactamente una vez, o si aparece otra copia de ese código en la imagen. Al subir el tag de Evolution: releer el `socket.js` nuevo y actualizar el script (o quitarlo).
+- **Verificar en el contenedor:**
+  ```sh
+  sha256sum /evolution/node_modules/baileys/lib/Socket/socket.js   # 9c53b75753c4fe23…  (sin parche: d7e121951ae786d3…)
+  grep -n "markOnlineOnConnect ? 'available' : 'unavailable'" /evolution/node_modules/baileys/lib/Socket/socket.js
+  ```
+  En el cable: `LOG_BAILEYS=trace` como variable del contenedor y mirar las líneas `xml send` de `presence` (deben llevar `type='unavailable'`). Ese log incluye contenido privado: quitarlo después. La prueba definitiva es el teléfono: recibe notificaciones con la sesión vinculada e inactiva. **Pendiente de comprobar en producción.**
+- **Quitar** cuando se deje Evolution 2.3.7 y el Baileys nuevo ya traiga el arreglo (comprobarlo, no suponerlo): borrar el script, sus líneas del Dockerfile y esta sección.
+
 ## Errores de logs que son normales
 
 - `stream errored out` con código **515** justo tras escanear: WhatsApp pide reiniciar el socket; Baileys reconecta solo.
