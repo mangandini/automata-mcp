@@ -35,7 +35,7 @@ Cada lote = **un** ciclo Superpowers (brainstorming → … → cierre, ver `CLA
 | **D · Envío** | M3 | `feat/d-send-groups` | Bounded + revisión estricta | Única escritura (envía a terceros); prueba real en grupo propio. |
 | **E · Adjuntos** | N4 | `feat/e-media` | Architectural | Requiere decidir opt-in por scope, tope de tamaño y privacidad. 🟨 implementado en `feat/e-media`, sin desplegar. |
 | **F · Rendimiento del panel** | P1 | `feat/f-dashboard-perf` | Bounded (medir primero) | No es MCP: tablas del dashboard. Separado de A para no mezclar riesgos. |
-| **G · Push del teléfono y límite de body** | G1 + G2 | `feat/g-muted-push` | Bounded | Dos arreglos de producción. 🟨 en local, sin desplegar. |
+| **G · Push del teléfono y límite de body** | G1 + G2 | `feat/g-muted-push` | Bounded | Dos arreglos de producción. 🟨 desplegado 2026-12-03, falta verificar las notificaciones en el teléfono. |
 
 **Orden:** A → B → C → D → E; F cuando se decida (independiente).
 
@@ -281,6 +281,9 @@ Los tres fallos silenciosos (acentos, número mal formado, argumentos ignorados)
 - [x] Local: body de 5 MB a `/api/auth/login` → antes 401 (se parseaba), ahora 413; `/mcp` de 3 MB con token → 413, sin token → 401; login y `tools/list` normales OK.
 - [x] Local: imagen AIO amd64 construida (emulada en arm64), arranca, Evolution con el `socket.js` parcheado y una conexión nueva devuelve QR (sin escanear).
 - [ ] Producción: el teléfono vuelve a recibir notificaciones con el número vinculado.
+
+**Log de despliegue.**
+- 2026-12-03 — push 20:16 (`cce87bf`), build nuevo activo 20:20:42 (503 desde 20:20:24). Sin importación en curso antes. Después: GT y CL `open`, tools de CL sin cambios, POST anónimo de 200 KB a `/api/auth/login` → 413, webhook de 300 KB → 413. 🟨 hasta que el teléfono confirme las notificaciones (observar CL 1–2 días).
 
 **Log.**
 - 2026-12-03 — lote G implementado en `feat/g-muted-push`; sin desplegar. Comparado en la imagen con el Baileys real (sin red ni vinculación): el original envía `<presence />` sin tipo; el parcheado solo envía presencia con un nombre nuevo y, con `alwaysOnline` apagado, `type='unavailable'`. Sin comprobar: las stanzas en el cable de una sesión vinculada y el teléfono.
