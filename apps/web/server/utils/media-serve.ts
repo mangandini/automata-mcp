@@ -210,7 +210,7 @@ async function serveFile(event: H3Event, token: string): Promise<string | Buffer
       try {
         const downloaded = await downloadVerifiedMedia(
           instance,
-          { key: row.key, inner: media.inner, sha256: media.sha256 },
+          { key: row.key, inner: media.inner, mediaKey: media.mediaKey, sha256: media.sha256 },
           { maxBytes: linkCap },
         )
         bytes = downloaded.bytes

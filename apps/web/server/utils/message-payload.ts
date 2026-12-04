@@ -173,7 +173,7 @@ export interface MediaClass {
   declaredSize?: number
   /** `fileSha256` when stored as exactly 32 bytes; the integrity check for the download. */
   sha256?: Uint8Array
-  /** The unwrapped payload — what is sent to Evolution to download. */
+  /** The unwrapped payload. Only its `mediaKey` node goes to Evolution (`checkedMediaNode`). */
   inner: JsonRecord
 }
 

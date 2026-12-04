@@ -11,8 +11,77 @@
  * denylist. And no value from a message may reach a header or the page
  * unescaped: names are cleaned of controls and bidi tricks, headers carry an
  * RFC 5987 form, HTML is escaped.
+ *
+ * It also holds the other check on input a sender writes: where a stored
+ * message says its file is (`mediaNodeIsSafe`, applied before anything is sent
+ * to Evolution).
  */
 import { createHash } from 'node:crypto'
+
+// ---- media reference ----------------------------------------------------
+
+// `MEDIA_CDN_HOST`, `DIRECT_PATH`, `mediaReferenceIsSafe` and `onHost` are
+// ported verbatim from upstream ju-li/automata-mcp v1.7.0
+// (`whatsapp-media.ts`); keep them so, and put local rules in `mediaNodeIsSafe`.
+
+/** Where Baileys downloads a `directPath` from: `https://` + this host + the path, by string concatenation. */
+const MEDIA_CDN_HOST = 'mmg.whatsapp.net'
+/** A `directPath` as WhatsApp writes it (`/v/t62.7118-24/…enc?ccb=…&oh=…`): a path and query, nothing that could end the host. */
+const DIRECT_PATH = /^\/[A-Za-z0-9\-._~%][A-Za-z0-9\-._~%/?=&+]*$/
+
+/**
+ * Whether the node's file reference stays on WhatsApp's media servers. The
+ * stored payload is the sender's, and stock Evolution 2.3.7 (Baileys) fetches
+ * it as given: `url` if present, else `https://mmg.whatsapp.net` + `directPath`
+ * by plain concatenation — so `directPath: '.attacker.example/x'` names another
+ * host, and a crafted `url` any host at all: a request from Evolution's network
+ * to an address the sender chose. Both are checked by how a URL parser reads
+ * them, and a node failing either is refused, never cleaned: on every engine,
+ * since a reforged server reloading the stored row would fetch the same thing.
+ */
+function mediaReferenceIsSafe(node: Record<string, unknown>): boolean {
+  const { url, directPath } = node
+  if (url === undefined && directPath === undefined) return false
+  if (directPath !== undefined) {
+    if (typeof directPath !== 'string' || !DIRECT_PATH.test(directPath)) return false
+    if (!onHost(`https://${MEDIA_CDN_HOST}${directPath}`, host => host === MEDIA_CDN_HOST)) return false
+  }
+  if (url !== undefined) {
+    if (typeof url !== 'string' || !onHost(url, host => host.endsWith('.whatsapp.net'))) return false
+  }
+  return true
+}
+
+/** `https:`, no credentials, default port, and a hostname `allowed` accepts. */
+function onHost(value: string, allowed: (hostname: string) => boolean): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(value)
+  }
+  catch {
+    return false
+  }
+  return parsed.protocol === 'https:' && !parsed.username && !parsed.password && parsed.port === ''
+    && allowed(parsed.hostname.toLowerCase())
+}
+
+/**
+ * Whether a media node may be sent to Evolution: `mediaReferenceIsSafe`, and
+ * the same `directPath` rule for `thumbnailDirectPath` whenever there is one.
+ * Not in the upstream check, and needed: Baileys 7.0.0-rc.9 (what Evolution
+ * 2.3.7 runs) downloads from `thumbnailDirectPath`, by the same concatenation,
+ * when the node has no `url`.
+ *
+ * A node that passes is sent as stored. In particular `url` is not dropped in
+ * favour of `directPath` (upstream does): rc.9 refuses a node without `url` as
+ * "not a media message" unless it has a `thumbnailDirectPath`, which it then
+ * downloads instead of the file.
+ */
+export function mediaNodeIsSafe(node: Record<string, unknown>): boolean {
+  if (!mediaReferenceIsSafe(node)) return false
+  const { thumbnailDirectPath } = node
+  return thumbnailDirectPath === undefined || mediaReferenceIsSafe({ directPath: thumbnailDirectPath })
+}
 
 // ---- content type -------------------------------------------------------
 

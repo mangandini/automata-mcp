@@ -7,7 +7,7 @@
  * 400 with the reason as text in `response.message[0]`, so the only way to tell
  * an expired file from a bug is to read that text. Two of its texts
  * (`Message not found`, `not of the media type`) cannot happen when the caller
- * sends the whole, already-checked message: if one shows up the bug is ours,
+ * sends the key and the already-checked media node: if one shows up the bug is ours,
  * not WhatsApp's, so it is classified apart (`internal`) for the caller to log,
  * and the model gets a generic answer instead of a wrong "ask them to resend".
  */
@@ -20,6 +20,7 @@ export type MediaFailureKind =
   | 'too-large'
   | 'hash-mismatch'
   | 'empty'
+  | 'unsafe-reference'
   | 'internal'
   | 'unknown'
 
@@ -109,6 +110,7 @@ const MESSAGES: Record<MediaFailureKind, { status: number, message: string }> = 
   'too-large': { status: 413, message: 'The file is larger than this connector will handle.' },
   'hash-mismatch': { status: 502, message: 'The downloaded file did not match its checksum, so it was discarded. Try again, or ask the sender to send it again.' },
   empty: { status: 502, message: 'WhatsApp returned no content for this message.' },
+  'unsafe-reference': { status: 422, message: 'This message\'s file points somewhere other than WhatsApp\'s media servers, so it was not downloaded.' },
   internal: { status: 500, message: 'The file could not be fetched because of an internal error. It has been logged on the server.' },
   unknown: { status: 502, message: 'WhatsApp could not deliver this file and gave no recognisable reason. Try again later.' }
 }

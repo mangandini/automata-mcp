@@ -10,15 +10,17 @@ import type { EvolutionMedia } from './media-body.ts'
 import { cacheBytesFrom, linkCapFrom, MEDIA_READ_CAP_BYTES, maxResponseBodyBytes } from './media-budget.ts'
 import { classifyEvolutionFailure, cooldownFailureMessage, evolutionErrorText, isCooldownCause, MediaError, mediaFailureMessage } from './media-errors.ts'
 import type { CooldownCause, MediaFailureKind } from './media-errors.ts'
+import { mediaNodeIsSafe } from './media-safety.ts'
 import { createCooldown, createInflight, createMediaCache, createSemaphore, mediaCacheKey } from './media-memory.ts'
 import type { MediaCacheEntry } from './media-memory.ts'
-import type { JsonRecord } from './message-payload.ts'
+import { asRecord } from './message-payload.ts'
+import type { JsonRecord, MediaClass } from './message-payload.ts'
 
 /**
  * The one place a WhatsApp attachment is fetched from Evolution. The MCP tool
  * and the public download link both come through `downloadVerifiedMedia`, so
- * the size cap, the checksum, the cache, the cooldown and the concurrency gate
- * exist once.
+ * the check on where the file is (`checkedMediaNode`), the size cap, the
+ * checksum, the cache, the cooldown and the concurrency gate exist once.
  *
  * What it does NOT do is authorize. See `downloadVerifiedMedia`.
  */
@@ -78,6 +80,9 @@ const deliverySemaphore = createSemaphore(MAX_DELIVERIES, SLOT_WAIT_MS)
 const cooldown = createCooldown<CooldownCause>(COOLDOWN_MS)
 const inflight = createInflight<EvolutionMedia>()
 
+/** A message's attachment as `classifyMedia` read it from the stored row, with that row's key. */
+type MediaSource = { key: MessageKey, inner: JsonRecord, mediaKey: MediaClass['mediaKey'], sha256?: Uint8Array }
+
 /**
  * Bytes of a message's attachment, checked against the message's own
  * `fileSha256` and never larger than `options.maxBytes`.
@@ -90,7 +95,8 @@ const inflight = createInflight<EvolutionMedia>()
  * never something a caller typed. A cache hit saves the download, never the
  * check.
  *
- * Order: cache, then one shared download per message and cap (followers wait
+ * Order: the file reference (`checkedMediaNode`, so a refused one gets no
+ * cached bytes, no slot and no request), cache, then one shared download per message and cap (followers wait
  * on the leader's promise and hold no slot), then for the leader the cooldown,
  * a slot, and Evolution. The slot is held for the download only; processing
  * takes its own (`withMediaSlot`), so never call this from inside one.
@@ -99,7 +105,7 @@ const inflight = createInflight<EvolutionMedia>()
  */
 export async function downloadVerifiedMedia(
   instance: AppInstance,
-  source: { key: MessageKey, inner: JsonRecord, sha256?: Uint8Array },
+  source: MediaSource,
   options: { maxBytes: number },
 ): Promise<EvolutionMedia> {
   const { remoteJid, id } = source.key
@@ -107,6 +113,7 @@ export async function downloadVerifiedMedia(
     console.error(`[media] BUG: the stored message handed to the download has no id or chat (connection ${instance.id}, id ${id ?? 'none'})`)
     throw failure('internal')
   }
+  const attachment = checkedMediaNode(instance.id, id, source)
   const cacheKey = mediaCacheKey(instance.id, remoteJid, id)
 
   const hit = mediaCache().get(cacheKey)
@@ -118,7 +125,37 @@ export async function downloadVerifiedMedia(
 
   // The cap is part of the key: a caller willing to take 25 MB must not share a
   // 10 MB caller's `too-large`.
-  return inflight.run(`${cacheKey}|${options.maxBytes}`, () => lead(instance, source, cacheKey, options.maxBytes))
+  return inflight.run(`${cacheKey}|${options.maxBytes}`, () => lead(instance, { key: source.key, attachment, sha256: source.sha256 }, cacheKey, options.maxBytes))
+}
+
+/**
+ * The only part of a stored payload that goes to Evolution: the node under the
+ * key `classifyMedia` chose, alone. Sending more would let Evolution pick
+ * another one (its own wrapper list, its own order of media keys, a fallback on
+ * any key ending in `Message`), none of them checked.
+ *
+ * The payload is the sender's, so a node whose file reference leaves
+ * WhatsApp's media servers (`mediaNodeIsSafe`) is refused, never rewritten.
+ * `downloadVerifiedMedia` calls this itself; the tool also calls it before it
+ * links a file it will not download. The log names ids only, never the crafted
+ * value.
+ */
+export function checkedMediaNode(
+  instanceId: string,
+  messageId: string,
+  media: Pick<MediaClass, 'inner' | 'mediaKey'>,
+): { mediaKey: NonNullable<MediaClass['mediaKey']>, node: JsonRecord } {
+  const { mediaKey } = media
+  const node = mediaKey && asRecord(media.inner[mediaKey])
+  if (!mediaKey || !node) {
+    console.error(`[media] BUG: message ${messageId} of connection ${instanceId} reached the download with no media node`)
+    throw failure('internal')
+  }
+  if (!mediaNodeIsSafe(node)) {
+    console.error(`[media] refused message ${messageId} of connection ${instanceId}: its file reference is not on WhatsApp's media servers`)
+    throw failure('unsafe-reference')
+  }
+  return { mediaKey, node }
 }
 
 /** What the cached copy of a message is, or `undefined`. Same authorization rule as `downloadVerifiedMedia`: the caller checked first. Never mutate the bytes. */
@@ -182,7 +219,7 @@ function failure(kind: MediaFailureKind, extra?: { retryAfterSec?: number, coold
 
 async function lead(
   instance: AppInstance,
-  source: { key: MessageKey, inner: JsonRecord, sha256?: Uint8Array },
+  source: { key: MessageKey, attachment: ReturnType<typeof checkedMediaNode>, sha256?: Uint8Array },
   cacheKey: string,
   maxBytes: number,
 ): Promise<EvolutionMedia> {
@@ -199,10 +236,12 @@ async function lead(
       // `raw` + `ignoreResponseError` + `responseType: 'stream'` hands back the
       // status and an unread body for 2xx and 4xx alike, with the client's host
       // guard (`onRequest`) still in front. The timeout covers reading the body
-      // too. The body is the whole message Evolution is to download, not an id.
+      // too. The body carries the checked node, never just an id: without a
+      // `message` Evolution would reload the stored row, unchecked.
+      const { mediaKey, node } = source.attachment
       const response = await evolution.raw(path, {
         method: 'POST',
-        body: { message: { key: source.key, message: source.inner } },
+        body: { message: { key: source.key, message: { [mediaKey]: node } } },
         responseType: 'stream',
         ignoreResponseError: true,
         signal,

@@ -782,8 +782,9 @@ export interface MediaMessageRow {
 /**
  * The stored row of one message, by id, for the attachment download.
  *
- * Both callers send what this returns to Evolution as "the message to
- * download", so the file that is fetched is exactly the row that was checked,
+ * Both callers send the key and the media node of what this returns to
+ * Evolution as "the message to download", so the file that is fetched is
+ * exactly that of the row that was checked,
  * and Evolution never looks the message up itself (with only an id it searches
  * without a chat predicate or an ordering).
  *

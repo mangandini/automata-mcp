@@ -2,7 +2,7 @@ import type { AppInstance } from './app-db'
 import { findMediaMessage } from './evolution-db'
 import { isChatAllowed } from './mcp-scope'
 import type { McpScope } from './mcp-scope'
-import { describeMediaFailure, downloadVerifiedMedia, mediaLimits, withMediaSlot, withPdfSlot } from './media-download'
+import { checkedMediaNode, describeMediaFailure, downloadVerifiedMedia, mediaLimits, withMediaSlot, withPdfSlot } from './media-download'
 import { MediaError } from './media-errors.ts'
 import { RESPONSE_BUDGET_CHARS, contentChars, describePdfCoverage, textCharBudget } from './media-budget.ts'
 import { prepareImageForModel } from './media-image.ts'
@@ -138,6 +138,15 @@ export async function getMessageMedia(args: {
     })
   }
 
+  // A file reference the download would refuse: refused here too, because a
+  // document, or a file over the read cap, is linked without being downloaded.
+  try {
+    checkedMediaNode(instance.id, messageId, media)
+  }
+  catch (error) {
+    throw await mediaFailureError(instance, error)
+  }
+
   // 3. Declared size, before anything is downloaded.
   if (media.declaredSize !== undefined && media.declaredSize > linkCap) {
     throw createError({
@@ -173,7 +182,7 @@ export async function getMessageMedia(args: {
     try {
       const downloaded = await downloadVerifiedMedia(
         instance,
-        { key: row.key, inner: media.inner, sha256: media.sha256 },
+        { key: row.key, inner: media.inner, mediaKey: media.mediaKey, sha256: media.sha256 },
         { maxBytes: Math.min(readCap, linkCap) },
       )
       bytes = downloaded.bytes
